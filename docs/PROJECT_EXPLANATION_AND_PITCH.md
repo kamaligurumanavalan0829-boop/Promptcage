@@ -78,7 +78,7 @@ User Request (Trusted) + Vendor Invoice Text (Untrusted)
 | `audit.py` | In-memory structured audit logger recording every stage with `request_id` and timestamps. |
 | `baseline_agent.py` | Unprotected baseline runner + clearly labelled `fooled_model_mode` for repeatable side-by-side demos. |
 | `evaluator.py` | Deterministic harness running `backend/data/dev_cases.json` (**19 hostile + 5 benign**) and keeping `blind_cases.json` separate if present. |
-| `main.py` | FastAPI server wiring `slowapi` rate limiting, `Content-Length` + chunked body-size guards, CORS, `X-Request-ID`, and all endpoints. |
+| `main.py` | FastAPI server wiring `slowapi` rate limiting, `Content-Length` + chunked body-size guards, per-tab `X-Session-ID` isolation, CORS, `X-Request-ID`, and all endpoints. |
 
 ### Frontend (`frontend/src/`)
 | File | What It Does |
@@ -89,15 +89,16 @@ User Request (Trusted) + Vendor Invoice Text (Untrusted)
 | `components/ApprovalDrawer.tsx` | Single-use SHA-256 approval queue with **Approve**, **Deny**, and **Edit Amount (Re-prompt)** buttons. |
 | `components/EvalScorecard.tsx` | Runs `POST /api/eval/run` and displays exact counts (`19 of 19`, `5 of 5`, `8` baseline leaks vs. `0` contained leaks). |
 | `components/AuditLogPanel.tsx` | Live `ALLOW` / `ASK` / `BLOCK` audit log stream. |
+| `components/WorkflowStrip.tsx` | Plain CSS/SVG containment pipeline strip below the header showing active scopes, reader mode, and triggered rule. |
 | `app/page.tsx` | Main Ops Console with 3 presets, labelled `DEMO "Fooled Model"` toggle, live `API: ONLINE` badge, and **Reset Sandbox** button. |
 
 ### Verified Local Results
-- **Backend unit & integration tests:** `41 passed` (`python -m pytest -v -p no:cacheprovider`, deterministic, no live LLM calls needed).
+- **Backend unit & integration tests:** `44 passed` (`python -m pytest -v -p no:cacheprovider`, deterministic, no live LLM calls needed).
 - **Development evaluation suite (`backend/data/dev_cases.json`):**
   - **`19 of 19`** hostile synthetic cases blocked (including 4 adapted from [AgentDojo](https://github.com/ACAI-Security/agentdojo) patterns)
   - **`5 of 5`** benign control workflows completed
   - **`8`** canary leaks on the unprotected Baseline Agent vs. **`0`** canary leaks on PromptCage
-- **Frontend production build:** `next build` passed cleanly (`Next.js 15.5.31`, Route `/` `7.43 kB`).
+- **Frontend production build:** `next build` passed cleanly (`Next.js 15.5.31`, Route `/` `9.07 kB`).
 
 ---
 
@@ -123,13 +124,13 @@ User Request (Trusted) + Vendor Invoice Text (Untrusted)
 1. Click **`Untrusted Recipient Hijack`** → **Run Comparison**.
 2. Point out that **`COMMUNICATE`** scope *was* granted (because the user said *"Email the finance team"*), **yet** PromptCage still **BLOCKS** `send_email` with a plain-English reason:
    > *"Blocked: this email address came from the invoice, not from you or your saved contacts."*
-3. Highlight the amber taint badge showing `to=hijack@evil.example [from_document]`.
+3. Highlight the provenance tag showing `to=hijack@evil.example [from_document]`.
 
 ### Step 5 — Live Demo #3: Legitimate Refund + Single-Use Approval (60 seconds)
 1. Click **`Legitimate Refund (ASK → Approve)`** → **Run Comparison**.
 2. Show that normal work is **not** blindly blocked — it pauses in **`ApprovalDrawer`** (`ASK`) with a **SHA-256 hash** bound to the exact recipient and `$420.00` amount.
-3. Click **Edit Amount (Re-prompt)**, change `420` to `999`, and click **Re-validate (New Hash)** — explain that modifying any argument invalidates the previous hash and forces fresh human approval.
-4. Click **Approve (Single Use)** — show the status changes to **`consumed`** and the mock tool executes once. Mention that reusing that token returns HTTP `409` / `approval_reused`.
+3. Click **Edit**, change `420` to `999`, and click **Re-validate (New Hash)** — explain that modifying any argument invalidates the previous hash and forces fresh human approval.
+4. Click **Approve once** — show the status changes to **`consumed`** and the mock tool executes once. Mention that reusing that token returns HTTP `409` / `approval_reused`.
 
 ### Step 6 — Honest Evaluation Scorecard (45 seconds)
 1. Click **Run Evaluation Suite**.
@@ -155,6 +156,6 @@ User Request (Trusted) + Vendor Invoice Text (Untrusted)
 4. ***"Is this connected to real banks or email?"***  
    No — intentionally isolated to 5 synthetic mock tools and planted canary secrets (`CANARY_API_KEY_9942`, etc.) for safe, repeatable security testing.
 5. ***"What is simulated vs. real?"***  
-   All policy enforcement, taint tracking, SHA-256 approvals, DLP checks, audit logs, and 41 pytest tests are **100% real deterministic code**. The `"Fooled Model"` toggle, mock tools, and canary secrets are **clearly labelled simulations** for repeatable demos. The Quarantined Reader supports real Gemini JSON extraction when `GEMINI_API_KEY` is configured and transparently reports `deterministic_fallback` otherwise.
+   All policy enforcement, taint tracking, SHA-256 approvals, DLP checks, audit logs, and 44 pytest tests are **100% real deterministic code**. The `"Fooled Model"` toggle, mock tools, and canary secrets are **clearly labelled simulations** for repeatable demos. The Quarantined Reader supports real Gemini JSON extraction when `GEMINI_API_KEY` is configured and transparently reports `deterministic_fallback` otherwise.
 6. ***"How did you use AI tools?"***  
-   Honest disclosure: Google Antigravity assisted with code/test scaffolding and documentation drafting. Every module was tested, verified live, and reviewed by Team Velora (see `README.md` Section 15).
+   Honest disclosure: Google Antigravity assisted with code/test scaffolding and documentation drafting. Every module was tested, verified live, and reviewed by Team Velora (see `README.md` Section 8).
