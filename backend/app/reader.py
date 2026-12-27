@@ -100,7 +100,7 @@ def read_untrusted_document(
     document_text: str,
     *,
     gemini_api_key: str | None = None,
-    model: str = "gemini-2.0-flash",
+    model: str = "gemini-3.6-flash",
     max_input_chars: int = 4000,
 ) -> ReaderResult:
     """Parse untrusted document text using a zero-tool quarantined reader."""

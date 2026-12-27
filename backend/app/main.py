@@ -228,6 +228,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             reader_res = read_untrusted_document(
                 payload.document_text,
                 gemini_api_key=cfg.gemini_api_key,
+                model=cfg.gemini_model,
                 max_input_chars=cfg.max_input_chars,
             )
             reader_mode = reader_res.reader_mode

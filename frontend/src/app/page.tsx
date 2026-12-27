@@ -137,10 +137,14 @@ export default function HomePage() {
     setStatusMsg(null);
     try {
       const preset = PRESETS.find((p) => p.id === presetId) ?? PRESETS[0];
+      const isCustomText =
+        documentText.trim() !== preset.payload.document_text.trim();
       const res = await api.compare({
         user_request: userRequest,
         document_text: documentText,
-        invoice_fields: preset.payload.invoice_fields,
+        // Send empty invoice_fields for custom pasted text so it goes through
+        // the zero-tool Quarantined Reader (Gemini or deterministic fallback).
+        invoice_fields: isCustomText ? {} : preset.payload.invoice_fields,
         proposed_tool_calls: preset.payload.proposed_tool_calls,
         fooled_model_mode: fooledMode,
       });

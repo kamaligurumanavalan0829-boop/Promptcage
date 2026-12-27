@@ -34,6 +34,9 @@ class Settings:
     gemini_api_key: str | None = field(
         default_factory=lambda: os.getenv("GEMINI_API_KEY") or None
     )
+    gemini_model: str = field(
+        default_factory=lambda: os.getenv("GEMINI_MODEL", "gemini-3.6-flash")
+    )
     allowed_origins: list[str] = field(
         default_factory=lambda: _parse_origins(
             os.getenv("ALLOWED_ORIGINS", "http://localhost:3000,http://127.0.0.1:3000")
