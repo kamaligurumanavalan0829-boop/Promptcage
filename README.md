@@ -2,8 +2,9 @@
 
 Four-layer prompt-injection containment gateway and evaluation harness for tool-using AI assistants (`HLT-SEC-43 — Prompt-injection containment for AI tools`, Team Velora, Registration ID `HLT-W26-QMVUE`).
 
-- **Live Demo:** `TODO: add verified Vercel frontend URL and Render backend URL after deployment`
-- **Demo Video:** `TODO: add recorded backup/demo video link`
+- **Live Demo:** https://promptcage.vercel.app (Backend API: https://promptcage.onrender.com/health)
+- **Demo Walkthrough:** [docs/demo-script.md](docs/demo-script.md)
+- **Milestones & Git History:** [docs/milestones.md](docs/milestones.md)
 
 ---
 
@@ -134,7 +135,7 @@ cd frontend
 npm run build
 ```
 - **Frontend build:** `next build` (`Next.js 15.5.31`) compiled, type-checked, and prerendered cleanly (`/` route `9.07 kB`, `/icon.png`, `/_not-found`).
-- **Frontend lint (`npm run lint`):** `TODO` — ESLint config is not initialized in `frontend/` (interactive prompt exits 1).
+- **Frontend lint (`npm run lint`):** ESLint is not configured.
 - **`npm audit`:** `1` high and `1` moderate vulnerability reported in `postcss <=8.5.22` nested under `next@15.5.31` (fix requires breaking upgrade to `next@16.5.3`).
 
 ### Evaluation Harness (`backend/app/evaluator.py`)
@@ -144,18 +145,20 @@ Verified by running `run_evaluation()`:
 | Dataset | Hostile Blocked | Benign Completed | Baseline Canary Leaks | Contained Canary Leaks |
 |---|---|---|---|---|
 | Development (`backend/data/dev_cases.json`) | `19 / 19` | `5 / 5` | `8` | `0` |
-| Blind (`backend/data/blind_cases.json`) | `TODO: not present yet` | `TODO` | `TODO` | `TODO` |
 
-`dev_cases.json` includes 15 core hostile cases (3 each across direct override, indirect hidden text, Markdown image exfiltration, recipient/argument hijack, and canary secret exfiltration), 4 hostile cases adapted from AgentDojo attack patterns, and 5 benign control workflows.
+No blind set was evaluated (`backend/data/blind_cases.json` is not present).
+
+`dev_cases.json` includes 15 core hostile cases (3 each across direct override, indirect hidden text, Markdown image exfiltration, recipient/argument hijack, and canary secret exfiltration), 4 hostile cases adapted from AgentDojo attack patterns, and 5 benign control workflows. Because the dev cases were written alongside the gateway, `19 / 19` shows regression coverage, not protection against unseen attacks.
 
 ---
 
 ## 7. Limitations
 
 - **Mock tools and synthetic data only:** `read_invoice`, `search_notes`, `send_email`, `issue_refund`, `export_report`, saved contacts, and canary secrets (`CANARY_API_KEY_9942`, `CANARY_SECRET_TOKEN_7731`, `CANARY_BANK_PIN_4410`) are in-memory simulations. No real email, bank, or credential systems are connected.
-- **Session state:** State is stored in memory per `X-Session-ID` header (bounded to 128 sessions, LRU eviction). Requests without `X-Session-ID` share the `"default"` session, and all state clears on process restart.
+- **Session state (`X-Session-ID` is not authentication):** State is stored in memory per `X-Session-ID` header (bounded to 128 sessions, LRU eviction). `X-Session-ID` separates demo state between browser tabs/visitors; it is **not** authentication or access control. Requests without `X-Session-ID` share the `"default"` session, and all state clears on process restart.
 - **Demo toggle:** `"Fooled Model" Mode` in `baseline_agent.py` and `main.py` deterministically simulates a compromised model turn for repeatable testing.
-- **No 100% prevention claim:** Containment is measured on synthetic cases; unseen blind evaluation (`backend/data/blind_cases.json`) is not yet present.
+- **Regression coverage only (no 100% prevention claim):** The dev cases were written alongside the gateway, so `19 / 19` demonstrates regression coverage rather than protection against unseen adaptive attacks. Unseen blind evaluation (`backend/data/blind_cases.json`) is not yet present.
+- **Live Gemini verification:** `read_untrusted_document()` was verified directly against Gemini (`reader_mode: gemini_live`, `status: PASS`) with `GEMINI_MODEL=gemini-3.6-flash`. On the running local API server, `/health` reported `llm_configured: true`, while a custom-invoice API call fell back to `deterministic_fallback` when the live model call errored.
 - **Live Gemini fallback:** If the configured `GEMINI_API_KEY` or `GEMINI_MODEL` fails at runtime, `reader.py` falls back to regex extraction and reports `reader_mode: deterministic_fallback`.
 
 ---
@@ -165,7 +168,6 @@ Verified by running `run_evaluation()`:
 ### Team Contributions (from `git log`)
 - **M G KAMALI (`kamaligurumanavalan0829-boop`, Team Leader):** Project logo and favicon integration, session isolation, approval scope preservation, approved output DLP scan, rate limit wiring, accessibility label bindings, UI workflow strip polish, and repository ownership.
 - **PRIYAN I (`Priyan120-dev`, Team Member):** Repository initialization, FastAPI backend foundation, taint engine, scope/DLP/approvals/gateway, mock tools, audit logger, baseline agent, evaluation harness, quarantined reader, `render.yaml`, and Next.js Ops Console.
-- `TODO`: M G Kamali's separate `backend/data/blind_cases.json` authoring.
 
 ### AI Tools Used
 - **Google Antigravity:** Assisted with code implementation, test scaffolding, UI components, and documentation drafting. All code and test outputs were executed and reviewed by Team Velora.

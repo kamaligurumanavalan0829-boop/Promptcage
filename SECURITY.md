@@ -24,10 +24,10 @@
 | Oversized payload / request flooding | `MAX_REQUEST_BYTES` (`Content-Length` + chunked body check), `MAX_INPUT_CHARS`, `slowapi` rate limits (`main.py`) |
 
 ## 4. Out of Scope / Non-Goals
-- Authentication / user accounts (not implemented in this hackathon MVP).
+- Authentication / user accounts (`X-Session-ID` separates demo state between tabs/visitors only; it is **not** authentication or authorization).
 - Persistent database storage (state is in-memory and resets on server restart).
 - Real external integrations (all tools and secrets are synthetic mocks).
-- Guaranteeing 100% defense against all adaptive prompt-injection attacks.
+- Guaranteeing 100% defense against all adaptive prompt-injection attacks (`dev_cases.json` was written alongside the gateway, so `19 / 19` shows regression coverage rather than protection against unseen attacks).
 
 ## 5. Secret & Vulnerability Notes
 - Never commit `.env` or real API keys (`.gitignore` excludes `.env` and `.env.*`).
