@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Play, RefreshCw, RotateCcw, Shield, WifiOff } from "lucide-react";
+import { Play, RefreshCw, RotateCcw, WifiOff } from "lucide-react";
 import { ApprovalDrawer } from "@/components/ApprovalDrawer";
 import { AuditLogPanel } from "@/components/AuditLogPanel";
 import { EvalScorecard } from "@/components/EvalScorecard";
@@ -264,9 +264,11 @@ export default function HomePage() {
       <header className="border-b border-obsidian/20 bg-obsidian text-parchment">
         <div className="mx-auto flex max-w-[1400px] flex-wrap items-center justify-between gap-2 px-4 py-4 sm:px-6">
           <div className="flex items-center gap-3">
-            <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-tealguard text-white">
-              <Shield className="h-5 w-5" />
-            </div>
+            <img
+              src="/logo.svg"
+              alt="PromptCage logo"
+              className="h-9 w-9 rounded-lg border border-parchment/20"
+            />
             <div>
               <h1 className="text-lg font-bold tracking-tight">
                 PromptCage Ops Console
