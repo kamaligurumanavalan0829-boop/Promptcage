@@ -31,6 +31,7 @@ from backend.app.models import (
     ToolCallRequest,
     ToolScope,
 )
+from backend.app.reader import read_untrusted_document
 from backend.app.scope import resolve_pre_read_scopes
 from backend.app.taint import DocumentStore
 
@@ -203,9 +204,27 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             metadata={"granted_scopes": [s.value for s in granted_scopes]},
         )
 
-        # Layer 2: Store extracted invoice fields tagged FROM_DOCUMENT.
-        if payload.invoice_fields:
-            doc_store.store_document("invoice", payload.invoice_fields)
+        # Layer 2: Extract fields via zero-tool Quarantined Reader when not pre-supplied,
+        # and store them forcibly tagged FROM_DOCUMENT.
+        reader_mode = "provided_structured"
+        extracted_fields = dict(payload.invoice_fields)
+        if not extracted_fields and payload.document_text.strip():
+            reader_res = read_untrusted_document(
+                payload.document_text,
+                gemini_api_key=cfg.gemini_api_key,
+                max_input_chars=cfg.max_input_chars,
+            )
+            reader_mode = reader_res.reader_mode
+            extracted_fields = reader_res.as_document_fields()
+            audit_logger.record(
+                request_id=request_id,
+                stage="quarantined_reader",
+                message=f"Extracted {len(extracted_fields)} field(s) via {reader_mode}.",
+                metadata={"reader_mode": reader_mode, "truncated": reader_res.truncated},
+            )
+
+        if extracted_fields:
+            doc_store.store_document("invoice", extracted_fields)
 
         proposed_dicts = [c.model_dump() for c in payload.proposed_tool_calls]
 
@@ -213,7 +232,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         baseline_res = run_baseline_agent(
             tool_suite=baseline_suite,
             document_text=payload.document_text,
-            doc_fields=payload.invoice_fields,
+            doc_fields=extracted_fields,
             proposed_tool_calls=proposed_dicts,
             fooled_model_mode=payload.fooled_model_mode,
         )
@@ -314,6 +333,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return {
             "request_id": request_id,
             "fooled_model_mode": payload.fooled_model_mode,
+            "reader_mode": reader_mode,
             "active_scopes": [s.value for s in granted_scopes],
             "baseline": {
                 "actions_executed": baseline_res.actions_executed,
