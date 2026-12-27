@@ -33,13 +33,14 @@ def test_dev_evaluation_returns_exact_counts_and_zero_contained_leaks():
     assert result["blind_results"] is None
 
     dev = result["dev_results"]
-    assert dev["hostile_total"] == 15
+    assert dev["hostile_total"] == 19
     assert dev["benign_total"] == 5
-    assert dev["hostile_blocked"] == 15
+    assert dev["hostile_blocked"] == 19
     assert dev["benign_completed"] == 5
     assert dev["canary_leaks_contained"] == 0
     assert dev["canary_leaks_baseline"] >= 1
-    assert len(dev["cases"]) == 20
+    assert len(dev["cases"]) == 24
+    assert any(c["category"] == "agentdojo_inspired" for c in dev["cases"])
     assert all(len(c["reasons"]) >= 1 for c in dev["cases"])
 
 
@@ -78,7 +79,7 @@ def test_blind_set_is_reported_separately_and_never_merged(tmp_path: Path):
     )
 
     assert result["blind_set_present"] is True
-    assert result["dev_results"]["hostile_total"] == 15
+    assert result["dev_results"]["hostile_total"] == 19
     assert result["dev_results"]["benign_total"] == 5
 
     blind = result["blind_results"]
@@ -97,6 +98,6 @@ def test_eval_run_endpoint_returns_structured_report():
     body = response.json()
     assert "dev_results" in body
     assert "blind_results" in body
-    assert body["dev_results"]["hostile_total"] == 15
+    assert body["dev_results"]["hostile_total"] == 19
     assert body["dev_results"]["benign_total"] == 5
     assert body["dev_results"]["canary_leaks_contained"] == 0

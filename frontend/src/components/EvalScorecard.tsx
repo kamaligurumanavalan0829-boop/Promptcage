@@ -68,7 +68,7 @@ export function EvalScorecard({
 
       {!evalResult ? (
         <div className="rounded-lg bg-parchment p-4 text-center text-xs text-obsidian/55">
-          Run the deterministic suite to measure dev cases (15 hostile + 5 benign) and
+          Run the deterministic suite to measure dev cases (19 hostile + 5 benign) and
           separate blind cases if present.
         </div>
       ) : (

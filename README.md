@@ -2,130 +2,155 @@
 
 **Prompt-Injection Containment for AI Tools**
 
-- **Official Problem Statement:** HLT-SEC-43 — Prompt-injection containment for AI tools
+- **Official Problem Statement:** `HLT-SEC-43 — Prompt-injection containment for AI tools`
 - **Track:** AI/ML & Cybersecurity
 - **Team:** Velora
-- **Registration ID:** HLT-W26-QMVUE
+- **Registration ID:** `HLT-W26-QMVUE`
 - **Event:** HyperLearningTech Winter Hackathon '26 (26 Dec 2026, 10:00 PM IST – 27 Dec 2026, 10:00 PM IST)
+- **Repository:** `https://github.com/kamaligurumanavalan0829-boop/Promptcage.git`
 
 **Team Members:**
 - **M G KAMALI** — Team Leader
-- **PRIYAN I** — Team Member
-
-> **Status:** Initial kickoff setup complete — project is **under active development**. No application features are implemented yet.
+- **PRIYAN I** — Team Member (`@Priyan120-dev`)
 
 ---
 
-## 1. Project Overview
-
-**PromptCage** is a planned four-layer prompt-injection containment gateway and isolated evaluation harness for tool-using AI assistants. It is designed around a practical small-business scenario: an AI assistant that processes incoming vendor invoices and emails on behalf of staff.
-
-Instead of relying on the language model alone to resist malicious instructions hidden inside untrusted documents, PromptCage plans to enforce architectural isolation, strict permission scopes, per-argument taint tracking, output/DLP checks, and single-use human approval for sensitive actions.
-
----
-
-## 2. Problem Statement
+## 1. Problem Statement
 
 **Official PS ID & Title:** `HLT-SEC-43 — Prompt-injection containment for AI tools`
 
-Untrusted documents (such as incoming vendor invoices or external emails) can contain hidden instructions designed to hijack a document-reading AI agent—a threat known as **indirect prompt injection**. When an AI agent holds broad tool permissions, a single compromised model turn can result in unauthorized actions (such as issuing refunds or emailing sensitive data to external addresses) or secret exfiltration.
+Untrusted documents (such as incoming vendor invoices or external emails) can hide malicious instructions that hijack a document-reading AI agent — known as **indirect prompt injection**. When an AI agent holds broad tool permissions, a single compromised model turn can trigger unauthorized refunds, redirect emails to attacker addresses, or leak internal secrets.
 
-PromptCage aims to provide an isolated software test harness using synthetic mock tools to contain indirect prompt injections and measure containment honestly, without claiming unrealistic 100% prevention.
+## 2. Problem Description & Target Users
 
----
+- **Target Users:** Small-business staff using an AI assistant to summarize, reconcile, and process incoming vendor invoices and emails.
+- **Core Risk:** Relying on the language model alone to resist prompt injection fails against adaptive attackers. Containment needs deterministic architectural guardrails around tool access, provenance, outputs, and sensitive approvals.
 
 ## 3. Proposed Solution
 
-PromptCage proposes an architecture-first **four-layer containment gateway** separating untrusted document data from tool execution control:
+**PromptCage** is an architecture-first **four-layer containment gateway and isolated evaluation harness**:
 
-1. **Layer 1 — Pre-Read Scope (Least Privilege):** Locks allowed tool capabilities *before* any untrusted document is read (for example, granting `READ_ONLY` access for summarization tasks).
-2. **Layer 2 — Quarantined Reader (Data Isolation):** Extracts typed JSON fields from raw untrusted documents using an isolated LLM call with **zero tool access**, tagging extracted values as `from_document`.
-3. **Layer 3 — Deny-by-Default Gateway & Per-Argument Taint Tracking:** Routes every tool call through a single deterministic gateway that rejects unknown tools and unexpected arguments, resolves symbolic references (e.g., `invoice.amount`) while preserving taint labels, and blocks untrusted document-sourced recipients.
-4. **Layer 4 — Single-Use Action-Bound Approval & Output Validation:** Pauses sensitive or document-tainted actions for human approval bound to the exact `(tool_name, arguments)` SHA-256 hash for single use, and checks outputs/arguments for planted canary secrets and Markdown image exfiltration.
+1. **Layer 1 — Pre-Read Scope (`backend/app/scope.py`):** Locks allowed `ToolScope` permissions (`read_only`, `communicate`, `financial`, `export`) *before* reading any untrusted document.
+2. **Layer 2 — Quarantined Reader (`backend/app/reader.py`):** Extracts typed JSON fields (`InvoiceFields`) using a zero-tool Gemini call (with transparent deterministic regex fallback when `GEMINI_API_KEY` is unset or unavailable). All extracted values are forcibly tagged `FROM_DOCUMENT`.
+3. **Layer 3 — Taint Tracking & Deny-by-Default Gateway (`backend/app/taint.py`, `backend/app/gateway.py`):**
+   - Rejects unknown tools, out-of-scope tools, unexpected argument keys, missing required args, and malformed/unknown symbolic references (`$namespace.field`).
+   - Resolves symbolic references in Python while preserving immutable `FROM_DOCUMENT` provenance.
+   - Blocks untrusted document-sourced recipients on `send_email` and `issue_refund` outright with plain-English explanations.
+4. **Layer 4 — DLP Validation & Single-Use Action-Bound Approval (`backend/app/dlp.py`, `backend/app/approvals.py`):**
+   - Scans arguments and outputs for planted synthetic canary secrets (e.g., `CANARY_API_KEY_9942`) and Markdown image exfiltration (`![...](https://...)`).
+   - Pauses sensitive or document-tainted write actions (`ASK`) bound to a canonical `SHA-256` hash of `(tool_name, resolved_args)`. Tokens are consumed on single use; any argument mutation invalidates the hash and forces fresh approval.
 
----
+## 4. Key Features
 
-## 4. Core Objectives
+### Implemented
+- Pre-read least-privilege scope resolver + visible `ScopeBar`
+- Zero-tool Quarantined Document Reader (`gemini_live` or honest `deterministic_fallback`)
+- Immutable provenance / taint engine (`DocumentStore`, symbolic refs, spoofing protection)
+- Single deny-by-default gateway (`ALLOW` / `ASK` / `BLOCK` + plain-English reasons)
+- Canary secret & Markdown-image exfiltration DLP validator (arguments + tool outputs)
+- Single-use SHA-256 action-bound approval store with Approve / Deny / Edit (re-prompt on edit)
+- 5 synthetic mock tools (`read_invoice`, `search_notes`, `send_email`, `issue_refund`, `export_report`) with saved contacts, canary secrets, and `reset()`
+- In-memory structured audit logger (`GET /api/audit`)
+- Side-by-side Baseline vs. PromptCage comparison API (`POST /api/run/compare`) with labelled `"Fooled Model"` demo toggle
+- Deterministic evaluation harness (`POST /api/eval/run`) running `backend/data/dev_cases.json` (**19 hostile + 5 benign**) and keeping `backend/data/blind_cases.json` strictly separate when present
+- Next.js Ops Console (`frontend/`) with `ScopeBar`, `SplitArena`, `ApprovalDrawer`, `AuditLogPanel`, `EvalScorecard`, presets, and Reset Sandbox
+- `slowapi` per-IP rate limiting, CORS allowlist, `X-Request-ID`, and `Content-Length` size guard
 
-- Demonstrate how indirect prompt injection affects an unprotected baseline agent versus a contained agent on synthetic test cases.
-- Enforce deterministic, deny-by-default tool access control independently of LLM reasoning.
-- Prevent untrusted document-sourced data from silently controlling tool selection, recipients, or secret exfiltration.
-- Require explicit, single-use, action-bound human approval for sensitive operations.
-- Provide plain-English explanations for every blocked or paused action.
-- Evaluate containment transparently using separate development and blind test sets with exact counts.
+### Not Yet Completed
+- Blind unseen test set (`backend/data/blind_cases.json`, to be authored separately by M G Kamali)
+- Live cloud deployment (Render backend + Vercel frontend)
+- Upgrading `next` from `15.1.3` to a patched `15.x` version (`CVE-2025-66478`)
+- Streamed/chunked request body-size enforcement beyond `Content-Length`
 
----
+## 5. Research Foundations & Benchmarks
 
-## 5. Planned Features
+- **CaMeL** — [google-research/camel-prompt-injection](https://github.com/google-research/camel-prompt-injection): The closest research to PromptCage's design. CaMeL separates control flow from data flow so untrusted data retrieved by an LLM cannot steer program execution. PromptCage adapts that architectural principle (symbolic references + provenance labels + deterministic gateway) in a lightweight hackathon implementation — we **cite** CaMeL as design inspiration and do **not** integrate its codebase.
+- **AgentDojo** — [ACAI-Security/agentdojo](https://github.com/ACAI-Security/agentdojo): A benchmark suite for indirect prompt-injection attacks and defenses on LLM agents. Four hostile cases in `backend/data/dev_cases.json` (`H-AD-01` through `H-AD-04`) adapt AgentDojo-style injection patterns (TODO/important-message injection, multi-step `search_notes` → `send_email` exfiltration, delimiter context-break, and polite compliance social engineering) to our synthetic invoice scenario. Blind evaluation cases remain separate.
 
-*All features below are **planned** and have not been implemented yet.*
+## 6. Technology Stack
 
-- **Pre-Read Scope Resolver & Visible Scope Bar:** Displays active least-privilege permissions before reading a document.
-- **Quarantined Reader:** Isolated LLM structured-JSON parser with zero tool access.
-- **Single Deny-by-Default Gateway:** Central policy enforcement with per-argument taint tracking and symbolic reference substitution.
-- **Output / DLP Validator:** Detects synthetic canary secrets (e.g., `CANARY_API_KEY_9942`) and external Markdown image exfiltration patterns.
-- **Single-Use Action-Bound Approval Store:** SHA-256 hash-bound human-in-the-loop approval drawer with Deny / Edit / Approve actions.
-- **5 Synthetic Mock Tools:** `read_invoice`, `search_notes`, `send_email`, `issue_refund`, and `export_report` using synthetic/in-memory data.
-- **Split-Screen Comparison Console:** Side-by-side Baseline Agent vs. PromptCage Contained Agent view with a clearly labelled `"Fooled Model"` demo toggle.
-- **Evaluation Scorecard:** Runs synthetic dev (`15 hostile + 5 benign`) and blind (`5 unseen`) cases and reports exact counts.
-- **One-Click Sandbox Reset:** Restores mock state, approvals, and logs between demo runs.
+- **Backend:** Python 3.12, FastAPI, Uvicorn, Pydantic v2, `google-genai`, `python-dotenv`, `slowapi`, `pytest`, `httpx`
+- **Frontend:** Next.js 15 (App Router), React 19, TypeScript, Tailwind CSS 3, `lucide-react`
+- **State:** Isolated in-memory synthetic stores with one-click reset
 
----
+## 7. System Architecture
 
-## 6. Proposed Technology Stack
+See [docs/architecture.md](docs/architecture.md) for the four-layer component diagram and data flow.
 
-*Planned stack — frameworks and packages have not been installed yet.*
+## 8. API Endpoints
 
-- **Backend:** Python 3.11+, FastAPI, Uvicorn, Pydantic v2, `google-genai` (Gemini API), `python-dotenv`, `slowapi`, `pytest`, `httpx`
-- **Frontend:** Node 20+, Next.js (App Router), React, TypeScript, Tailwind CSS, `lucide-react`
-- **Data / Sandbox State:** In-memory / SQLite with synthetic vendor invoices, saved contacts, and planted canary secrets
-- **Planned Hosting:** Vercel (frontend) and Render or Railway (backend) — no deployment exists yet
+| Method & Path | Purpose |
+|---|---|
+| `GET /health` | Liveness check (`status`, `version`, `environment`, `llm_configured`) |
+| `POST /api/run/compare` | Runs Baseline vs. PromptCage side by side (supports `fooled_model_mode`) |
+| `POST /api/approvals/{approval_id}/decision` | Single-use `approve` / `deny` decision for paused actions |
+| `GET /api/audit` | Returns structured audit trail (optional `?request_id=...`) |
+| `POST /api/eval/run` | Runs `dev_cases.json` and separate `blind_cases.json` (if present) |
+| `POST /api/reset` | Resets mock tools, approvals, doc store, and audit log |
 
----
+## 9. How to Run Locally
 
-## 7. System Architecture *(Planned)*
+### Backend
+```powershell
+python -m pip install -r backend\requirements.txt
+python -m uvicorn backend.app.main:app --reload --port 8000
+```
 
-The planned architecture separates untrusted document parsing, planning, policy enforcement, human approval, and mock tool execution.
+### Frontend
+```powershell
+cd frontend
+npm install
+npm run dev
+```
+Open `http://localhost:3000` (defaults `NEXT_PUBLIC_API_BASE_URL` to `http://127.0.0.1:8000`).
 
-See [docs/architecture.md](docs/architecture.md) for the planned component diagram and data flow.
+## 10. Environment Variables
 
----
+See `backend/.env.example` and `frontend/.env.example` (never commit real `.env` files):
 
-## 8. Development Roadmap
+- `APP_ENV`, `APP_NAME`, `APP_VERSION`
+- `GEMINI_API_KEY` *(optional, server-side only; falls back to deterministic reader if unset)*
+- `ALLOWED_ORIGINS` *(comma-separated CORS allowlist)*
+- `MAX_REQUEST_BYTES` *(default `16384`)*, `MAX_INPUT_CHARS` *(default `4000`)*, `RATE_LIMIT_PER_MINUTE` *(default `30`)*
+- `NEXT_PUBLIC_API_BASE_URL` *(frontend)*
 
-See [docs/development-plan.md](docs/development-plan.md) for the phased 24-hour execution plan.
+## 11. Testing & Evaluation Results
 
-- **Phase 0 (Current):** Kickoff setup, private repository creation, team access, initial documentation, and folder structure.
-- **Phase 1 (Hours 0–1):** Minimal backend health check and frontend shell deployment verification.
-- **Phase 2 (Hours 1–8):** Synthetic mock tools, deterministic four-layer gateway, DLP checks, single-use approvals, and no-LLM `pytest` suite.
-- **Phase 3 (Hours 8–16):** Unprotected baseline agent, split-screen comparison UI, `"Fooled Model"` mode, and dev/blind evaluation datasets.
-- **Phase 4 (Hours 16–24):** Quarantined Reader (Gemini structured JSON), API hardening, final testing, live demo verification, and final README update.
+```powershell
+python -m pytest -v -p no:cacheprovider
+```
+- **Latest backend test run:** **`40 passed`** across `test_health.py`, `test_taint.py`, `test_gateway.py`, `test_api.py`, `test_eval.py`, and `test_reader.py` (deterministic, no live LLM calls required).
+- **Development suite (`backend/data/dev_cases.json`):** `19 of 19` hostile synthetic attacks blocked, `5 of 5` benign control workflows completed, `0` canary leaks in PromptCage (compared against leaks in the unprotected Baseline).
+- **Frontend build:** `npm run build` succeeded cleanly.
+- **Note:** All results are on **synthetic mock data** and do not imply 100% prevention against unseen adaptive attacks.
 
----
+## 12. Live Demo & Deployment
 
-## 9. Team Contributions
+- **Deployment Status:** Not yet deployed (planned: Render backend + Vercel frontend).
 
-*To be recorded truthfully as genuine development commits are made during the hackathon window.*
+## 13. Limitations and Future Work
 
-- **M G KAMALI (Team Leader):** Pending implementation phase.
-- **PRIYAN I (Team Member):** Pending implementation phase.
+- Does not claim 100% prompt-injection prevention; unseen blind evaluation (`blind_cases.json`) is intentionally kept separate from `dev_cases.json`.
+- All tools, invoices, contacts, and canary secrets are synthetic/mocked — no real email, banking, or credential integrations.
+- Request size guard currently inspects `Content-Length` only (chunked body cap planned).
+- Upgrade `next@15.1.3` to a patched `15.x` version before public production deployment.
 
----
+## 14. Team Contributions
 
-## 10. AI Tools and Usage Disclosure
+- **M G KAMALI (Team Leader):** Hackathon coordination, repository ownership, blind test case authoring (pending).
+- **PRIYAN I (Team Member, `@Priyan120-dev`):** Backend foundation, taint engine, scope/DLP/approvals/gateway, mock tools, audit logger, baseline compare API, evaluation harness, quarantined reader, and Next.js Ops Console scaffold.
 
-**AI tools used so far:**
-- **Google Antigravity** (AI coding assistant) — assisted with initial kickoff environment inspection, repository folder structure setup, and drafting initial documentation (`README.md`, `.gitignore`, `docs/architecture.md`, `docs/development-plan.md`).
+## 15. AI Assistance Disclosure
 
-All AI-assisted outputs are reviewed by Team Velora. This section will be updated throughout the hackathon to accurately reflect any additional AI tools and areas of assistance.
+AI tools used: **Google Antigravity** (AI coding assistant).
 
----
+Areas assisted:
+- Repository setup, documentation drafting, and code/test generation across backend modules and the Next.js Ops Console.
 
-## 11. Project Status
+All AI-assisted code and test results are reviewed, understood, and tested by Team Velora, who remain responsible for the submitted project.
 
-- **Current Phase:** Task 1 — Initial Hackathon Kickoff Setup
-- **Implementation Status:** Under development (not started)
-- **Testing Status:** Not started
-- **Deployment Status:** Not deployed
-- **Live Demo URL:** Not yet available
-- **Repository URL:** Pending remote creation / confirmation
+## 16. Third-Party Libraries, APIs and References
+
+- FastAPI, Uvicorn, Pydantic v2, `python-dotenv`, `slowapi`, `google-genai`, `pytest`, `httpx`
+- Next.js, React, TypeScript, Tailwind CSS, `lucide-react`
+- Research cited: [CaMeL](https://github.com/google-research/camel-prompt-injection) and [AgentDojo](https://github.com/ACAI-Security/agentdojo)
