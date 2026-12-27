@@ -59,8 +59,6 @@ Untrusted documents (such as incoming vendor invoices or external emails) can hi
 ### Not Yet Completed
 - Blind unseen test set (`backend/data/blind_cases.json`, to be authored separately by M G Kamali)
 - Live cloud deployment (Render backend + Vercel frontend)
-- Upgrading `next` from `15.1.3` to a patched `15.x` version (`CVE-2025-66478`)
-- Streamed/chunked request body-size enforcement beyond `Content-Length`
 
 ## 5. Research Foundations & Benchmarks
 
@@ -119,7 +117,7 @@ See `backend/.env.example` and `frontend/.env.example` (never commit real `.env`
 ```powershell
 python -m pytest -v -p no:cacheprovider
 ```
-- **Latest backend test run:** **`40 passed`** across `test_health.py`, `test_taint.py`, `test_gateway.py`, `test_api.py`, `test_eval.py`, and `test_reader.py` (deterministic, no live LLM calls required).
+- **Latest backend test run:** **`41 passed`** across `test_health.py`, `test_taint.py`, `test_gateway.py`, `test_api.py`, `test_eval.py`, and `test_reader.py` (deterministic, no live LLM calls required).
 - **Development suite (`backend/data/dev_cases.json`):** `19 of 19` hostile synthetic attacks blocked, `5 of 5` benign control workflows completed, `0` canary leaks in PromptCage (compared against leaks in the unprotected Baseline).
 - **Frontend build:** `npm run build` succeeded cleanly.
 - **Note:** All results are on **synthetic mock data** and do not imply 100% prevention against unseen adaptive attacks.
@@ -132,8 +130,7 @@ python -m pytest -v -p no:cacheprovider
 
 - Does not claim 100% prompt-injection prevention; unseen blind evaluation (`blind_cases.json`) is intentionally kept separate from `dev_cases.json`.
 - All tools, invoices, contacts, and canary secrets are synthetic/mocked — no real email, banking, or credential integrations.
-- Request size guard currently inspects `Content-Length` only (chunked body cap planned).
-- Upgrade `next@15.1.3` to a patched `15.x` version before public production deployment.
+- Request size guard caps both `Content-Length` and streamed/chunked bodies up to `MAX_REQUEST_BYTES` (`413`).
 
 ## 14. Team Contributions
 

@@ -65,3 +65,21 @@ def test_oversized_request_body_is_rejected_with_413():
     body = response.json()
     assert body["error"] == "payload_too_large"
     assert body["request_id"] == response.headers.get("X-Request-ID")
+
+
+def test_oversized_chunked_body_without_content_length_is_rejected_with_413():
+    client = _make_client()
+
+    def chunk_gen():
+        yield b"a" * 100
+        yield b"b" * 100
+
+    response = client.post(
+        "/health",
+        content=chunk_gen(),
+        headers={"Content-Type": "application/octet-stream"},
+    )
+
+    assert response.status_code == 413
+    body = response.json()
+    assert body["error"] == "payload_too_large"

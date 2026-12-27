@@ -137,6 +137,22 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     },
                     headers={"X-Request-ID": request_id},
                 )
+        else:
+            # Cap streamed/chunked bodies that omit Content-Length.
+            raw_body = await request.body()
+            if len(raw_body) > cfg.max_request_bytes:
+                return JSONResponse(
+                    status_code=413,
+                    content={
+                        "error": "payload_too_large",
+                        "message": (
+                            f"Request body exceeds limit of "
+                            f"{cfg.max_request_bytes} bytes."
+                        ),
+                        "request_id": request_id,
+                    },
+                    headers={"X-Request-ID": request_id},
+                )
 
         response = await call_next(request)
         response.headers["X-Request-ID"] = request_id
