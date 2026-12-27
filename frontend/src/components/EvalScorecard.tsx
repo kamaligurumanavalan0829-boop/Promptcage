@@ -70,7 +70,7 @@ export function EvalScorecard({
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2 text-sm font-bold text-obsidian">
           <BarChart3 className="h-4 w-4 text-tealguard" />
-          <span>6A. Evaluation Scorecard (Exact Counts)</span>
+          <span>Evaluation Scorecard (Exact Counts)</span>
         </div>
         <button
           disabled={running}

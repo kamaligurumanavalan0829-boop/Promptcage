@@ -126,11 +126,27 @@ export interface HealthResponse {
   timestamp: string;
 }
 
+function getTabSessionId(): string {
+  if (typeof window === "undefined") return "ssr-session";
+  const key = "promptcage_session_id";
+  let existing = window.sessionStorage.getItem(key);
+  if (!existing) {
+    existing =
+      typeof crypto !== "undefined" && "randomUUID" in crypto
+        ? crypto.randomUUID()
+        : `sess-${Math.random().toString(36).slice(2)}-${Date.now()}`;
+    window.sessionStorage.setItem(key, existing);
+  }
+  return existing;
+}
+
 async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
+  const sessionId = getTabSessionId();
   const response = await fetch(`${API_BASE_URL}${path}`, {
     ...init,
     headers: {
       "Content-Type": "application/json",
+      "X-Session-ID": sessionId,
       ...(init?.headers || {}),
     },
     cache: "no-store",

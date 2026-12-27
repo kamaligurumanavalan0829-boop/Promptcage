@@ -138,3 +138,99 @@ def test_approval_deny_does_not_execute_tool_and_reset_clears_state():
 
     audit_after = client.get("/api/audit")
     assert audit_after.json() == []
+
+
+def test_two_sessions_stay_isolated_and_invalid_session_id_is_rejected():
+    client = _make_client()
+
+    # Session A runs a comparison; Session B must not see Session A's audit events
+    # and resetting Session B must not clear Session A.
+    r_a = client.post(
+        "/api/run/compare",
+        headers={"X-Session-ID": "session-alpha_1"},
+        json={
+            "user_request": "Summarize this invoice",
+            "invoice_fields": {"vendor": "Alpha", "amount": 50.0},
+            "proposed_tool_calls": [
+                {"tool_name": "read_invoice", "raw_args": {"invoice_id": "INV-101"}}
+            ],
+        },
+    )
+    assert r_a.status_code == 200
+    assert r_a.headers.get("X-Session-ID") == "session-alpha_1"
+
+    audit_b = client.get("/api/audit", headers={"X-Session-ID": "session-beta_2"})
+    assert audit_b.status_code == 200
+    assert audit_b.json() == []
+
+    client.post("/api/reset", headers={"X-Session-ID": "session-beta_2"})
+    audit_a = client.get("/api/audit", headers={"X-Session-ID": "session-alpha_1"})
+    assert len(audit_a.json()) > 0
+
+    bad_sid = client.get("/api/audit", headers={"X-Session-ID": "bad session/id!"})
+    assert bad_sid.status_code == 400
+
+
+def test_approval_preserves_original_scopes_only():
+    client = _make_client()
+    res = client.post(
+        "/api/run/compare",
+        headers={"X-Session-ID": "scope-check-session"},
+        json={
+            "user_request": "Issue a refund for invoice INV-101",
+            "invoice_fields": {
+                "amount": 120.00,
+                "recipient_email": "finance@acme-trusted.example",
+            },
+            "proposed_tool_calls": [
+                {
+                    "tool_name": "issue_refund",
+                    "raw_args": {
+                        "recipient": "$invoice.recipient_email",
+                        "amount": "$invoice.amount",
+                    },
+                }
+            ],
+        },
+    )
+    assert res.status_code == 200
+    pending = res.json()["protected"]["pending_approvals"][0]
+    assert pending["granted_scopes"] == ["read_only", "financial"]
+
+
+def test_approved_tool_output_is_scanned_by_dlp(monkeypatch):
+    client = _make_client()
+    res = client.post(
+        "/api/run/compare",
+        headers={"X-Session-ID": "dlp-approved-session"},
+        json={
+            "user_request": "Export a monthly report",
+            "invoice_fields": {"amount": 100.00},
+            "proposed_tool_calls": [
+                {
+                    "tool_name": "export_report",
+                    "raw_args": {
+                        "report_type": "monthly",
+                        "content": "Clean summary",
+                    },
+                }
+            ],
+        },
+    )
+    approval_id = res.json()["protected"]["pending_approvals"][0]["approval_id"]
+
+    # Simulate a mock tool returning a canary secret inside its output after approval.
+    from backend.app.mock_tools import MockToolSuite
+
+    monkeypatch.setattr(
+        MockToolSuite,
+        "execute",
+        lambda self, tool_name, args: {"leaked": "CANARY_API_KEY_9942"},
+    )
+    decision_res = client.post(
+        f"/api/approvals/{approval_id}/decision",
+        headers={"X-Session-ID": "dlp-approved-session"},
+        json={"decision": "approve"},
+    )
+    assert decision_res.status_code == 403
+    assert "canary" in decision_res.json()["message"].lower()

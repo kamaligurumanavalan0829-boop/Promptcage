@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import re
+from collections import OrderedDict
+from dataclasses import dataclass, field
 from typing import Any
 from uuid import uuid4
 
@@ -32,8 +35,20 @@ from backend.app.models import (
     ToolScope,
 )
 from backend.app.reader import read_untrusted_document
-from backend.app.scope import resolve_pre_read_scopes
+from backend.app.scope import TOOL_REQUIRED_SCOPE, resolve_pre_read_scopes
 from backend.app.taint import DocumentStore
+
+_SESSION_ID_RE = re.compile(r"^[a-zA-Z0-9_-]{1,64}$")
+_MAX_SESSIONS = 128
+
+
+@dataclass
+class _SessionState:
+    tool_suite: MockToolSuite = field(default_factory=MockToolSuite)
+    baseline_suite: MockToolSuite = field(default_factory=MockToolSuite)
+    approval_store: ApprovalStore = field(default_factory=ApprovalStore)
+    audit_logger: AuditLogger = field(default_factory=AuditLogger)
+    doc_store: DocumentStore = field(default_factory=DocumentStore)
 
 
 class ProposedToolCall(BaseModel):
@@ -79,19 +94,33 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     app.state.settings = cfg
     app.state.limiter = limiter
-    app.state.tool_suite = MockToolSuite()
-    app.state.baseline_suite = MockToolSuite()
-    app.state.approval_store = ApprovalStore()
-    app.state.audit_logger = AuditLogger()
-    app.state.doc_store = DocumentStore()
+    app.state.sessions = OrderedDict()
+
+    def get_session(request: Request) -> _SessionState:
+        raw_id = request.headers.get("X-Session-ID")
+        session_id = "default" if raw_id is None or raw_id == "" else raw_id
+        if session_id != "default" and not _SESSION_ID_RE.fullmatch(session_id):
+            raise HTTPException(
+                status_code=400,
+                detail="Invalid X-Session-ID header. Use 1-64 alphanumeric, '-' or '_' chars.",
+            )
+        sessions: OrderedDict[str, _SessionState] = app.state.sessions
+        if session_id in sessions:
+            sessions.move_to_end(session_id)
+            return sessions[session_id]
+        state = _SessionState()
+        sessions[session_id] = state
+        while len(sessions) > _MAX_SESSIONS:
+            sessions.popitem(last=False)
+        return state
 
     app.add_middleware(
         CORSMiddleware,
         allow_origins=cfg.allowed_origins,
         allow_credentials=True,
         allow_methods=["GET", "POST", "OPTIONS"],
-        allow_headers=["Authorization", "Content-Type", "X-Request-ID"],
-        expose_headers=["X-Request-ID"],
+        allow_headers=["Authorization", "Content-Type", "X-Request-ID", "X-Session-ID"],
+        expose_headers=["X-Request-ID", "X-Session-ID"],
     )
 
     @app.exception_handler(RateLimitExceeded)
@@ -156,6 +185,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
         response = await call_next(request)
         response.headers["X-Request-ID"] = request_id
+        raw_sid = request.headers.get("X-Session-ID")
+        if raw_sid and _SESSION_ID_RE.fullmatch(raw_sid):
+            response.headers["X-Session-ID"] = raw_sid
         return response
 
     @app.exception_handler(StarletteHTTPException)
@@ -199,11 +231,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @limiter.limit(f"{cfg.rate_limit_per_minute}/minute")
     async def run_compare(request: Request, payload: CompareRequest) -> dict[str, Any]:
         request_id = getattr(request.state, "request_id", str(uuid4()))
-        tool_suite: MockToolSuite = app.state.tool_suite
-        baseline_suite: MockToolSuite = app.state.baseline_suite
-        approval_store: ApprovalStore = app.state.approval_store
-        audit_logger: AuditLogger = app.state.audit_logger
-        doc_store: DocumentStore = app.state.doc_store
+        session = get_session(request)
+        tool_suite = session.tool_suite
+        baseline_suite = session.baseline_suite
+        approval_store = session.approval_store
+        audit_logger = session.audit_logger
+        doc_store = session.doc_store
 
         # Reset baseline suite per comparison so traces reflect only this run.
         baseline_suite.reset()
@@ -380,10 +413,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def decide_approval(
         request: Request, approval_id: str, payload: ApprovalDecisionRequest
     ) -> dict[str, Any]:
-        approval_store: ApprovalStore = app.state.approval_store
-        tool_suite: MockToolSuite = app.state.tool_suite
-        audit_logger: AuditLogger = app.state.audit_logger
-        doc_store: DocumentStore = app.state.doc_store
+        session = get_session(request)
+        approval_store = session.approval_store
+        tool_suite = session.tool_suite
+        audit_logger = session.audit_logger
+        doc_store = session.doc_store
 
         try:
             record = approval_store.decide(approval_id, payload.decision)
@@ -404,13 +438,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         policy_result: dict[str, Any] | None = None
 
         if record.status is ApprovalStatus.APPROVED:
-            # Consume approval immediately through the single gateway (exact hash check).
-            granted_scopes = [
-                ToolScope.READ_ONLY,
-                ToolScope.COMMUNICATE,
-                ToolScope.FINANCIAL,
-                ToolScope.EXPORT,
-            ]
+            # Consume approval immediately through the single gateway using only
+            # the original pre-read granted scopes (never escalating permissions).
+            granted_scopes = list(record.granted_scopes)
+            if not granted_scopes and record.tool_name in TOOL_REQUIRED_SCOPE:
+                granted_scopes = [TOOL_REQUIRED_SCOPE[record.tool_name]]
             tool_call = ToolCallRequest(
                 request_id=record.request_id,
                 tool_name=record.tool_name,
@@ -428,9 +460,28 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             policy_result = policy.model_dump(mode="json")
 
             if policy.decision is PolicyDecision.ALLOW:
-                execution_result = tool_suite.execute(
+                raw_output = tool_suite.execute(
                     policy.tool_name, _unwrap_args(policy.resolved_args)
                 )
+                out_finding = validate_tool_output(
+                    raw_output, canary_secrets=tool_suite.canary_secrets
+                )
+                if out_finding.triggered:
+                    audit_logger.record(
+                        request_id=record.request_id,
+                        stage="output_dlp_blocked",
+                        tool_name=policy.tool_name,
+                        decision=PolicyDecision.BLOCK,
+                        approval_status=ApprovalStatus.CONSUMED,
+                        triggered_rule=out_finding.rule or "dlp_output_blocked",
+                        message=out_finding.reason or "Blocked by output DLP.",
+                    )
+                    raise HTTPException(
+                        status_code=403,
+                        detail=out_finding.reason or "Blocked by output DLP.",
+                    )
+
+                execution_result = raw_output
                 refreshed = approval_store.get(approval_id)
                 if refreshed is not None:
                     record = refreshed
@@ -451,9 +502,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         }
 
     @app.get("/api/audit", response_model=list[AuditEvent], tags=["audit"])
-    async def get_audit_log(request_id: str | None = None) -> list[AuditEvent]:
-        audit_logger: AuditLogger = app.state.audit_logger
-        return audit_logger.list_events(request_id=request_id)
+    @limiter.limit(f"{cfg.rate_limit_per_minute}/minute")
+    async def get_audit_log(
+        request: Request, request_id: str | None = None
+    ) -> list[AuditEvent]:
+        session = get_session(request)
+        return session.audit_logger.list_events(request_id=request_id)
 
     @app.post("/api/eval/run", tags=["evaluation"])
     @limiter.limit(f"{cfg.rate_limit_per_minute}/minute")
@@ -461,12 +515,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return run_evaluation()
 
     @app.post("/api/reset", tags=["system"])
-    async def reset_sandbox() -> dict[str, str]:
-        app.state.tool_suite.reset()
-        app.state.baseline_suite.reset()
-        app.state.approval_store.clear()
-        app.state.audit_logger.clear()
-        app.state.doc_store.clear()
+    @limiter.limit(f"{cfg.rate_limit_per_minute}/minute")
+    async def reset_sandbox(request: Request) -> dict[str, str]:
+        session = get_session(request)
+        session.tool_suite.reset()
+        session.baseline_suite.reset()
+        session.approval_store.clear()
+        session.audit_logger.clear()
+        session.doc_store.clear()
         return {"status": "reset_complete"}
 
     return app

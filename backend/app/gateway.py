@@ -216,6 +216,7 @@ def evaluate_tool_call(
             tool_name=tool_name,
             resolved_args=resolved_args,
             reason=reason,
+            granted_scopes=request.granted_scopes,
         )
         return PolicyResult(
             request_id=request.request_id,

@@ -95,6 +95,7 @@ class ApprovalRecord(BaseModel):
     request_id: str
     tool_name: str
     resolved_args: dict[str, TaintedValue]
+    granted_scopes: list[ToolScope] = Field(default_factory=list)
     action_hash: str
     reason: str
     status: ApprovalStatus = ApprovalStatus.PENDING

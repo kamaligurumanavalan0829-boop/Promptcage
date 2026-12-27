@@ -30,7 +30,7 @@ export function ApprovalDrawer({
       <div className="mb-2 flex items-center justify-between gap-2">
         <div className="flex items-center gap-2 text-sm font-bold text-obsidian">
           <ShieldQuestion className="h-4 w-4 text-tealguard" />
-          <span>5. Approval Drawer (Single-Use Action-Bound)</span>
+          <span>Approval Drawer (Single-Use Action-Bound)</span>
         </div>
         <span className="font-mono text-xs text-obsidian/70">
           Pending:{" "}

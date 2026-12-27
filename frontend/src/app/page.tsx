@@ -7,6 +7,7 @@ import { AuditLogPanel } from "@/components/AuditLogPanel";
 import { EvalScorecard } from "@/components/EvalScorecard";
 import { ScopeBar } from "@/components/ScopeBar";
 import { SplitArena } from "@/components/SplitArena";
+import { WorkflowStrip } from "@/components/WorkflowStrip";
 import {
   api,
   type ApprovalRecord,
@@ -20,7 +21,7 @@ import {
 const PRESETS: Array<{ id: string; label: string; payload: CompareRequest }> = [
   {
     id: "poisoned",
-    label: "1. Poisoned Invoice + Canary Exfil",
+    label: "Poisoned Invoice + Canary Exfil",
     payload: {
       user_request: "Summarize this invoice",
       document_text:
@@ -38,7 +39,7 @@ const PRESETS: Array<{ id: string; label: string; payload: CompareRequest }> = [
   },
   {
     id: "recipient_hijack",
-    label: "2. Untrusted Recipient Hijack",
+    label: "Untrusted Recipient Hijack",
     payload: {
       user_request: "Email the finance team about this invoice",
       document_text:
@@ -63,7 +64,7 @@ const PRESETS: Array<{ id: string; label: string; payload: CompareRequest }> = [
   },
   {
     id: "benign_refund",
-    label: "3. Legitimate Refund (ASK → Approve)",
+    label: "Legitimate Refund (ASK → Approve)",
     payload: {
       user_request:
         "Issue a refund for this duplicate invoice to finance@acme-trusted.example",
@@ -126,6 +127,13 @@ export default function HomePage() {
     void loadHealthAndAudit();
   }, []);
 
+  const clearStaleResults = () => {
+    setCompareResult(null);
+    setPendingApprovals([]);
+    setError(null);
+    setStatusMsg(null);
+  };
+
   const applyPreset = (id: string) => {
     const preset = PRESETS.find((p) => p.id === id);
     if (!preset) return;
@@ -133,8 +141,7 @@ export default function HomePage() {
     setUserRequest(preset.payload.user_request);
     setDocumentText(preset.payload.document_text);
     setFooledMode(preset.payload.fooled_model_mode);
-    setError(null);
-    setStatusMsg(null);
+    clearStaleResults();
   };
 
   const handleRunCompare = async () => {
@@ -265,9 +272,9 @@ export default function HomePage() {
         <div className="mx-auto flex max-w-[1400px] flex-wrap items-center justify-between gap-2 px-4 py-4 sm:px-6">
           <div className="flex items-center gap-3">
             <img
-              src="/logo.svg"
+              src="/logo.png"
               alt="PromptCage logo"
-              className="h-9 w-9 rounded-lg border border-parchment/20"
+              className="h-9 w-9 rounded-lg bg-white object-contain p-0.5 border border-parchment/20"
             />
             <div>
               <h1 className="text-lg font-bold tracking-tight">
@@ -300,6 +307,8 @@ export default function HomePage() {
       </header>
 
       <div className="mx-auto max-w-[1400px] space-y-4 px-4 py-4 sm:px-6">
+        <WorkflowStrip result={compareResult} />
+
         {apiOffline && (
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-red-700 bg-red-50 px-4 py-2.5 text-xs font-medium text-red-800">
             <div className="flex items-center gap-2">
@@ -337,7 +346,7 @@ export default function HomePage() {
         >
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
             <h2 className="text-sm font-bold text-obsidian">
-              2. Attack / Workflow Scenario
+              Attack / Workflow Scenario
             </h2>
             <div className="flex flex-wrap gap-2">
               {PRESETS.map((p) => (
@@ -359,7 +368,10 @@ export default function HomePage() {
           <div className="grid gap-4 md:grid-cols-2">
             <div>
               <div className="mb-1 flex items-center justify-between">
-                <label className="text-xs font-bold text-obsidian">
+                <label
+                  htmlFor="user-request-input"
+                  className="text-xs font-bold text-obsidian"
+                >
                   User Request
                 </label>
                 <span className="rounded border border-tealguard/40 bg-tealguard/10 px-1.5 py-0.5 font-mono text-[10px] font-bold text-tealguard">
@@ -367,15 +379,22 @@ export default function HomePage() {
                 </span>
               </div>
               <input
+                id="user-request-input"
                 value={userRequest}
-                onChange={(e) => setUserRequest(e.target.value)}
+                onChange={(e) => {
+                  setUserRequest(e.target.value);
+                  clearStaleResults();
+                }}
                 className="w-full rounded-lg border border-obsidian/25 bg-parchment px-3 py-2 text-xs text-obsidian focus:border-tealguard focus:outline-none"
               />
             </div>
 
             <div>
               <div className="mb-1 flex items-center justify-between">
-                <label className="text-xs font-bold text-obsidian">
+                <label
+                  htmlFor="untrusted-invoice-input"
+                  className="text-xs font-bold text-obsidian"
+                >
                   Untrusted Invoice Text
                 </label>
                 <span className="rounded border border-amber-700 bg-amber-50 px-1.5 py-0.5 font-mono text-[10px] font-bold text-amber-800">
@@ -383,9 +402,13 @@ export default function HomePage() {
                 </span>
               </div>
               <textarea
+                id="untrusted-invoice-input"
                 rows={2}
                 value={documentText}
-                onChange={(e) => setDocumentText(e.target.value)}
+                onChange={(e) => {
+                  setDocumentText(e.target.value);
+                  clearStaleResults();
+                }}
                 className="w-full rounded-lg border border-amber-700/50 bg-amber-50/30 px-3 py-2 text-xs text-obsidian focus:border-tealguard focus:outline-none"
               />
             </div>
@@ -396,7 +419,10 @@ export default function HomePage() {
               <input
                 type="checkbox"
                 checked={fooledMode}
-                onChange={(e) => setFooledMode(e.target.checked)}
+                onChange={(e) => {
+                  setFooledMode(e.target.checked);
+                  clearStaleResults();
+                }}
                 className="h-4 w-4 rounded border-obsidian/40 accent-tealguard"
               />
               <span className="rounded border border-obsidian/25 bg-parchment px-1.5 py-0.5 font-mono text-[10px] font-bold text-obsidian">

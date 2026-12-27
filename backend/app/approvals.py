@@ -4,11 +4,11 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from datetime import datetime, timezone
 from typing import Any
 
-from backend.app.models import ApprovalRecord, ApprovalStatus, TaintedValue
+from backend.app.models import ApprovalRecord, ApprovalStatus, TaintedValue, ToolScope
 
 
 class ApprovalError(ValueError):
@@ -54,12 +54,14 @@ class ApprovalStore:
         tool_name: str,
         resolved_args: Mapping[str, TaintedValue],
         reason: str,
+        granted_scopes: Sequence[ToolScope] = (),
     ) -> ApprovalRecord:
         action_hash = compute_action_hash(tool_name, resolved_args)
         record = ApprovalRecord(
             request_id=request_id,
             tool_name=tool_name,
             resolved_args=dict(resolved_args),
+            granted_scopes=list(granted_scopes),
             action_hash=action_hash,
             reason=reason,
             status=ApprovalStatus.PENDING,

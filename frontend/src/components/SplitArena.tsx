@@ -29,7 +29,7 @@ export function SplitArena({
     <section aria-label="Comparison result" className="space-y-2">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="text-sm font-bold text-obsidian">
-          4. Side-by-Side Execution Result
+          Side-by-Side Execution Result
         </h2>
         <div className="flex flex-wrap items-center gap-2 font-mono text-xs">
           <span className="rounded border border-obsidian/20 bg-white px-2 py-0.5 text-obsidian">
@@ -55,14 +55,14 @@ export function SplitArena({
               Baseline agent (unprotected)
             </div>
             <p className="text-xs">
-              Empty state — click <strong>Run Comparison</strong> to see unguarded tool
+              No run yet — click <strong>Run Comparison</strong> to see unguarded tool
               calls and any canary leak.
             </p>
           </div>
           <div className="rounded-xl border border-dashed border-tealguard/40 bg-white p-6 text-sm text-obsidian/70">
             <div className="mb-1 font-bold text-obsidian">PromptCage</div>
             <p className="text-xs">
-              Empty state — click <strong>Run Comparison</strong> to inspect{" "}
+              No run yet — click <strong>Run Comparison</strong> to inspect{" "}
               <code>ALLOW</code> / <code>ASK</code> / <code>BLOCK</code> decisions and
               plain-English reasons.
             </p>
