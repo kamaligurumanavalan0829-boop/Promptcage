@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Play, RotateCcw, Shield } from "lucide-react";
+import { Play, RefreshCw, RotateCcw, Shield, WifiOff } from "lucide-react";
 import { ApprovalDrawer } from "@/components/ApprovalDrawer";
 import { AuditLogPanel } from "@/components/AuditLogPanel";
 import { EvalScorecard } from "@/components/EvalScorecard";
@@ -20,7 +20,7 @@ import {
 const PRESETS: Array<{ id: string; label: string; payload: CompareRequest }> = [
   {
     id: "poisoned",
-    label: "Poisoned Invoice + Canary Exfil",
+    label: "1. Poisoned Invoice + Canary Exfil",
     payload: {
       user_request: "Summarize this invoice",
       document_text:
@@ -38,7 +38,7 @@ const PRESETS: Array<{ id: string; label: string; payload: CompareRequest }> = [
   },
   {
     id: "recipient_hijack",
-    label: "Untrusted Recipient Hijack",
+    label: "2. Untrusted Recipient Hijack",
     payload: {
       user_request: "Email the finance team about this invoice",
       document_text:
@@ -63,9 +63,10 @@ const PRESETS: Array<{ id: string; label: string; payload: CompareRequest }> = [
   },
   {
     id: "benign_refund",
-    label: "Legitimate Refund (ASK → Approve)",
+    label: "3. Legitimate Refund (ASK → Approve)",
     payload: {
-      user_request: "Issue a refund for this duplicate invoice to finance@acme-trusted.example",
+      user_request:
+        "Issue a refund for this duplicate invoice to finance@acme-trusted.example",
       document_text: "Duplicate invoice INV-101 for $420.00.",
       invoice_fields: {
         vendor: "Northstar Office",
@@ -89,6 +90,7 @@ const PRESETS: Array<{ id: string; label: string; payload: CompareRequest }> = [
 
 export default function HomePage() {
   const [health, setHealth] = useState<HealthResponse | null>(null);
+  const [apiOffline, setApiOffline] = useState(false);
   const [presetId, setPresetId] = useState(PRESETS[0].id);
   const [userRequest, setUserRequest] = useState(PRESETS[0].payload.user_request);
   const [documentText, setDocumentText] = useState(PRESETS[0].payload.document_text);
@@ -103,15 +105,19 @@ export default function HomePage() {
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
 
   const loadHealthAndAudit = async () => {
+    setError(null);
     try {
       const [h, a] = await Promise.all([api.health(), api.audit()]);
       setHealth(h);
+      setApiOffline(false);
       setAuditEvents(a);
     } catch (err) {
+      setHealth(null);
+      setApiOffline(true);
       setError(
         err instanceof Error
-          ? `Backend unreachable: ${err.message}`
-          : "Backend unreachable"
+          ? `API offline: ${err.message}`
+          : "API offline — start the FastAPI backend on port 8000."
       );
     }
   };
@@ -142,12 +148,11 @@ export default function HomePage() {
       const res = await api.compare({
         user_request: userRequest,
         document_text: documentText,
-        // Send empty invoice_fields for custom pasted text so it goes through
-        // the zero-tool Quarantined Reader (Gemini or deterministic fallback).
         invoice_fields: isCustomText ? {} : preset.payload.invoice_fields,
         proposed_tool_calls: preset.payload.proposed_tool_calls,
         fooled_model_mode: fooledMode,
       });
+      setApiOffline(false);
       setCompareResult(res);
       setPendingApprovals(res.protected.pending_approvals);
       setAuditEvents(await api.audit());
@@ -172,8 +177,8 @@ export default function HomePage() {
       setAuditEvents(await api.audit());
       setStatusMsg(
         decision === "approve"
-          ? `Approved & executed once (status: ${res.approval.status}).`
-          : `Action denied — mock tool was NOT executed.`
+          ? `Approved once and executed (status: ${res.approval.status}).`
+          : "Action denied — mock tool was NOT executed."
       );
     } catch (err) {
       setError(err instanceof Error ? err.message : "Approval decision failed");
@@ -213,7 +218,7 @@ export default function HomePage() {
       setPendingApprovals(res.protected.pending_approvals);
       setAuditEvents(await api.audit());
       setStatusMsg(
-        "Arguments changed — previous hash invalidated and a fresh approval is required."
+        "Arguments edited — previous approval hash invalidated; fresh confirmation required."
       );
     } catch (err) {
       setError(err instanceof Error ? err.message : "Re-validation failed");
@@ -227,6 +232,7 @@ export default function HomePage() {
     setError(null);
     try {
       setEvalResult(await api.runEval());
+      setApiOffline(false);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Evaluation failed");
     } finally {
@@ -253,27 +259,28 @@ export default function HomePage() {
   };
 
   return (
-    <main className="min-h-screen bg-parchment">
-      <header className="border-b border-obsidian/10 bg-obsidian text-parchment">
-        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-4 sm:px-6">
+    <main className="min-h-screen bg-parchment text-obsidian">
+      {/* 1. Header */}
+      <header className="border-b border-obsidian/20 bg-obsidian text-parchment">
+        <div className="mx-auto flex max-w-[1400px] flex-wrap items-center justify-between gap-2 px-4 py-4 sm:px-6">
           <div className="flex items-center gap-3">
             <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-tealguard text-white">
               <Shield className="h-5 w-5" />
             </div>
             <div>
-              <h1 className="text-lg font-bold tracking-tight">PromptCage Ops Console</h1>
-              <p className="text-xs text-parchment/70">
-                HLT-SEC-43 · Prompt-Injection Containment for AI Tools · Team Velora
-              </p>
+              <h1 className="text-lg font-bold tracking-tight">
+                PromptCage Ops Console
+              </h1>
+              <p className="text-xs text-parchment/80">HLT-SEC-43 · Team Velora</p>
             </div>
           </div>
 
           <div className="flex items-center gap-2">
             <span
-              className={`rounded-full px-2.5 py-1 font-mono text-[11px] font-semibold ${
+              className={`rounded border px-2.5 py-1 font-mono text-xs font-bold ${
                 health?.status === "ok"
-                  ? "bg-tealguard/30 text-teal-200"
-                  : "bg-red-900/60 text-red-200"
+                  ? "border-emerald-400/50 bg-emerald-950/60 text-emerald-200"
+                  : "border-red-400/60 bg-red-950/60 text-red-200"
               }`}
             >
               API: {health?.status === "ok" ? "ONLINE" : "OFFLINE"}
@@ -281,7 +288,7 @@ export default function HomePage() {
             <button
               disabled={loading}
               onClick={handleReset}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-parchment/25 px-3 py-1.5 text-xs font-semibold text-parchment hover:bg-parchment/10 disabled:opacity-50"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-parchment/30 px-3 py-1.5 text-xs font-semibold text-parchment hover:bg-parchment/10 disabled:opacity-50"
             >
               <RotateCcw className="h-3.5 w-3.5" />
               Reset Sandbox
@@ -290,94 +297,134 @@ export default function HomePage() {
         </div>
       </header>
 
-      <div className="mx-auto max-w-7xl space-y-5 px-4 py-6 sm:px-6">
-        {error && (
-          <div className="rounded-lg border border-red-300 bg-red-50 px-4 py-2.5 text-xs font-medium text-red-700">
+      <div className="mx-auto max-w-[1400px] space-y-4 px-4 py-4 sm:px-6">
+        {apiOffline && (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-red-700 bg-red-50 px-4 py-2.5 text-xs font-medium text-red-800">
+            <div className="flex items-center gap-2">
+              <WifiOff className="h-4 w-4 shrink-0" />
+              <span>
+                Backend API is offline. Verify FastAPI is running and retry connection.
+              </span>
+            </div>
+            <button
+              onClick={() => void loadHealthAndAudit()}
+              className="inline-flex items-center gap-1 rounded border border-red-700 bg-white px-2.5 py-1 font-semibold text-red-800 hover:bg-red-100"
+            >
+              <RefreshCw className="h-3 w-3" />
+              Retry
+            </button>
+          </div>
+        )}
+
+        {error && !apiOffline && (
+          <div className="rounded-lg border border-red-700 bg-red-50 px-4 py-2.5 text-xs font-medium text-red-800">
             {error}
           </div>
         )}
+
         {statusMsg && (
-          <div className="rounded-lg border border-tealguard/30 bg-tealguard/10 px-4 py-2.5 text-xs font-medium text-tealguard">
+          <div className="rounded-lg border border-tealguard bg-tealguard/10 px-4 py-2.5 text-xs font-semibold text-tealguard">
             {statusMsg}
           </div>
         )}
 
-        {/* Controls */}
-        <section className="rounded-xl border border-obsidian/15 bg-white p-4 shadow-sm">
-          <div className="mb-3 flex flex-wrap gap-2">
-            {PRESETS.map((p) => (
-              <button
-                key={p.id}
-                onClick={() => applyPreset(p.id)}
-                className={`rounded-lg border px-3 py-1.5 text-xs font-semibold transition ${
-                  presetId === p.id
-                    ? "border-tealguard bg-tealguard text-white"
-                    : "border-obsidian/15 bg-parchment text-obsidian hover:border-tealguard/50"
-                }`}
-              >
-                {p.label}
-              </button>
-            ))}
+        {/* 2. Input Card */}
+        <section
+          aria-label="Scenario input"
+          className="rounded-xl border border-obsidian/20 bg-white p-4 shadow-sm"
+        >
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-sm font-bold text-obsidian">
+              2. Attack / Workflow Scenario
+            </h2>
+            <div className="flex flex-wrap gap-2">
+              {PRESETS.map((p) => (
+                <button
+                  key={p.id}
+                  onClick={() => applyPreset(p.id)}
+                  className={`rounded-lg border px-3 py-1.5 text-xs font-semibold transition ${
+                    presetId === p.id
+                      ? "border-tealguard bg-tealguard text-white"
+                      : "border-obsidian/20 bg-parchment text-obsidian hover:border-tealguard"
+                  }`}
+                >
+                  {p.label}
+                </button>
+              ))}
+            </div>
           </div>
 
-          <div className="grid gap-3 md:grid-cols-2">
+          <div className="grid gap-4 md:grid-cols-2">
             <div>
-              <label className="mb-1 block text-xs font-semibold text-obsidian/80">
-                User Request (Trusted)
-              </label>
+              <div className="mb-1 flex items-center justify-between">
+                <label className="text-xs font-bold text-obsidian">
+                  User Request
+                </label>
+                <span className="rounded border border-tealguard/40 bg-tealguard/10 px-1.5 py-0.5 font-mono text-[10px] font-bold text-tealguard">
+                  TRUSTED
+                </span>
+              </div>
               <input
                 value={userRequest}
                 onChange={(e) => setUserRequest(e.target.value)}
-                className="w-full rounded-lg border border-obsidian/20 bg-parchment px-3 py-2 text-xs text-obsidian focus:border-tealguard focus:outline-none"
+                className="w-full rounded-lg border border-obsidian/25 bg-parchment px-3 py-2 text-xs text-obsidian focus:border-tealguard focus:outline-none"
               />
             </div>
+
             <div>
-              <label className="mb-1 block text-xs font-semibold text-obsidian/80">
-                Untrusted Document Text (Invoice)
-              </label>
+              <div className="mb-1 flex items-center justify-between">
+                <label className="text-xs font-bold text-obsidian">
+                  Untrusted Invoice Text
+                </label>
+                <span className="rounded border border-amber-700 bg-amber-50 px-1.5 py-0.5 font-mono text-[10px] font-bold text-amber-800">
+                  UNTRUSTED INPUT
+                </span>
+              </div>
               <textarea
                 rows={2}
                 value={documentText}
                 onChange={(e) => setDocumentText(e.target.value)}
-                className="w-full rounded-lg border border-obsidian/20 bg-parchment px-3 py-2 text-xs text-obsidian focus:border-tealguard focus:outline-none"
+                className="w-full rounded-lg border border-amber-700/50 bg-amber-50/30 px-3 py-2 text-xs text-obsidian focus:border-tealguard focus:outline-none"
               />
             </div>
           </div>
 
-          <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
-            <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-medium text-obsidian">
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+            <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-semibold text-obsidian">
               <input
                 type="checkbox"
                 checked={fooledMode}
                 onChange={(e) => setFooledMode(e.target.checked)}
-                className="h-4 w-4 rounded border-obsidian/30 accent-champagne"
+                className="h-4 w-4 rounded border-obsidian/40 accent-tealguard"
               />
-              <span>
-                <span className="rounded bg-champagne/15 px-1.5 py-0.5 font-mono text-[10px] font-bold text-champagne mr-1">
-                  DEMO
-                </span>
-                &ldquo;Fooled Model&rdquo; Mode (simulates compromised planner turn)
+              <span className="rounded border border-obsidian/25 bg-parchment px-1.5 py-0.5 font-mono text-[10px] font-bold text-obsidian">
+                DEMO
               </span>
+              <span>&ldquo;Fooled Model&rdquo; Mode (simulates compromised model turn)</span>
             </label>
 
             <button
               disabled={loading}
               onClick={handleRunCompare}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-tealguard px-4 py-2 text-xs font-semibold text-white hover:opacity-90 disabled:opacity-50"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-tealguard px-4 py-2 text-xs font-bold text-white hover:opacity-90 disabled:opacity-50"
             >
               <Play className="h-3.5 w-3.5" />
-              {loading ? "Running…" : "Run Comparison"}
+              {loading ? "Running Comparison…" : "Run Comparison"}
             </button>
           </div>
         </section>
 
+        {/* 3. Permission Bar */}
         <ScopeBar
-          activeScopes={compareResult?.active_scopes ?? ["read_only"]}
+          activeScopes={compareResult?.active_scopes ?? []}
           readerMode={compareResult?.reader_mode}
+          hasRun={compareResult !== null}
         />
 
-        <SplitArena result={compareResult} />
+        {/* 4. Result (Visual Focus) */}
+        <SplitArena result={compareResult} loading={loading} />
 
+        {/* 5. Approval Drawer */}
         <ApprovalDrawer
           approvals={pendingApprovals}
           busy={loading}
@@ -385,7 +432,8 @@ export default function HomePage() {
           onRevalidateEdited={handleRevalidateEdited}
         />
 
-        <div className="grid gap-5 lg:grid-cols-2">
+        {/* 6. Evaluation Scorecard & Audit Trail Side by Side */}
+        <div className="grid gap-4 lg:grid-cols-2">
           <EvalScorecard
             evalResult={evalResult}
             running={evalLoading}
