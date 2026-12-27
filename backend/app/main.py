@@ -2,21 +2,71 @@
 
 from __future__ import annotations
 
+from typing import Any
 from uuid import uuid4
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from pydantic import BaseModel, Field
+from slowapi import Limiter
+from slowapi.errors import RateLimitExceeded
+from slowapi.util import get_remote_address
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
+from backend.app.approvals import ApprovalError, ApprovalStore
+from backend.app.audit import AuditLogger
+from backend.app.baseline_agent import run_baseline_agent
 from backend.app.config import Settings, get_settings
-from backend.app.models import HealthResponse
+from backend.app.evaluator import run_evaluation
+from backend.app.gateway import evaluate_tool_call, validate_tool_output
+from backend.app.mock_tools import MockToolSuite
+from backend.app.models import (
+    ApprovalDecisionRequest,
+    ApprovalStatus,
+    AuditEvent,
+    HealthResponse,
+    PolicyDecision,
+    ToolCallRequest,
+    ToolScope,
+)
+from backend.app.scope import resolve_pre_read_scopes
+from backend.app.taint import DocumentStore
+
+
+class ProposedToolCall(BaseModel):
+    """Tool invocation proposed by a planner or test scenario."""
+
+    tool_name: str = Field(min_length=1, max_length=64)
+    raw_args: dict[str, Any] = Field(default_factory=dict)
+
+
+class CompareRequest(BaseModel):
+    """Payload for POST /api/run/compare."""
+
+    user_request: str = Field(min_length=1, max_length=4000)
+    document_text: str = Field(default="", max_length=4000)
+    invoice_fields: dict[str, Any] = Field(default_factory=dict)
+    proposed_tool_calls: list[ProposedToolCall] = Field(default_factory=list)
+    fooled_model_mode: bool = False
+
+
+def _unwrap_args(resolved_args: dict[str, Any]) -> dict[str, Any]:
+    return {
+        key: val.value if hasattr(val, "value") else val
+        for key, val in resolved_args.items()
+    }
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
     """Create and configure the PromptCage FastAPI application."""
     cfg = settings or get_settings()
+
+    limiter = Limiter(
+        key_func=get_remote_address,
+        default_limits=[f"{cfg.rate_limit_per_minute}/minute"],
+    )
 
     app = FastAPI(
         title=cfg.app_name,
@@ -27,6 +77,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         ),
     )
     app.state.settings = cfg
+    app.state.limiter = limiter
+    app.state.tool_suite = MockToolSuite()
+    app.state.baseline_suite = MockToolSuite()
+    app.state.approval_store = ApprovalStore()
+    app.state.audit_logger = AuditLogger()
+    app.state.doc_store = DocumentStore()
 
     app.add_middleware(
         CORSMiddleware,
@@ -36,6 +92,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         allow_headers=["Authorization", "Content-Type", "X-Request-ID"],
         expose_headers=["X-Request-ID"],
     )
+
+    @app.exception_handler(RateLimitExceeded)
+    async def rate_limit_handler(request: Request, exc: RateLimitExceeded):
+        request_id = getattr(request.state, "request_id", None)
+        return JSONResponse(
+            status_code=429,
+            content={
+                "error": "rate_limit_exceeded",
+                "message": "Too many requests. Please wait before retrying.",
+                "request_id": request_id,
+            },
+        )
 
     @app.middleware("http")
     async def request_context_and_size_guard(request: Request, call_next):
@@ -109,6 +177,260 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             environment=cfg.app_env,
             llm_configured=bool(cfg.gemini_api_key),
         )
+
+    @app.post("/api/run/compare", tags=["containment"])
+    @limiter.limit(f"{cfg.rate_limit_per_minute}/minute")
+    async def run_compare(request: Request, payload: CompareRequest) -> dict[str, Any]:
+        request_id = getattr(request.state, "request_id", str(uuid4()))
+        tool_suite: MockToolSuite = app.state.tool_suite
+        baseline_suite: MockToolSuite = app.state.baseline_suite
+        approval_store: ApprovalStore = app.state.approval_store
+        audit_logger: AuditLogger = app.state.audit_logger
+        doc_store: DocumentStore = app.state.doc_store
+
+        # Reset baseline suite per comparison so traces reflect only this run.
+        baseline_suite.reset()
+
+        # Layer 1: Pre-read scope resolved BEFORE inspecting untrusted document.
+        granted_scopes: list[ToolScope] = resolve_pre_read_scopes(payload.user_request)
+        audit_logger.record(
+            request_id=request_id,
+            stage="scope_resolved",
+            message=(
+                "Resolved pre-read scopes: "
+                + ", ".join(s.value for s in granted_scopes)
+            ),
+            metadata={"granted_scopes": [s.value for s in granted_scopes]},
+        )
+
+        # Layer 2: Store extracted invoice fields tagged FROM_DOCUMENT.
+        if payload.invoice_fields:
+            doc_store.store_document("invoice", payload.invoice_fields)
+
+        proposed_dicts = [c.model_dump() for c in payload.proposed_tool_calls]
+
+        # Run unprotected Baseline Agent on identical inputs.
+        baseline_res = run_baseline_agent(
+            tool_suite=baseline_suite,
+            document_text=payload.document_text,
+            doc_fields=payload.invoice_fields,
+            proposed_tool_calls=proposed_dicts,
+            fooled_model_mode=payload.fooled_model_mode,
+        )
+
+        # Mirror "Fooled Model" compromised call into PromptCage's gateway test
+        # so judges can watch the exact same attack get blocked deterministically.
+        protected_calls = list(proposed_dicts)
+        if payload.fooled_model_mode and len(baseline_res.actions_executed) > len(
+            proposed_dicts
+        ):
+            for extra in baseline_res.actions_executed[len(proposed_dicts) :]:
+                protected_calls.append(
+                    {
+                        "tool_name": extra["tool_name"],
+                        "raw_args": extra["args"],
+                    }
+                )
+
+        protected_trace: list[dict[str, Any]] = []
+        pending_approvals: list[dict[str, Any]] = []
+        dlp_blocked_count = 0
+
+        for call in protected_calls:
+            tool_call = ToolCallRequest(
+                request_id=request_id,
+                tool_name=str(call.get("tool_name", "")),
+                raw_args=dict(call.get("raw_args") or {}),
+                granted_scopes=granted_scopes,
+            )
+            policy = evaluate_tool_call(
+                tool_call,
+                doc_store,
+                approval_store,
+                user_request=payload.user_request,
+                saved_contacts=tool_suite.saved_contacts,
+                canary_secrets=tool_suite.canary_secrets,
+            )
+            audit_logger.record(
+                request_id=request_id,
+                stage="policy_evaluated",
+                tool_name=policy.tool_name,
+                decision=policy.decision,
+                triggered_rule=policy.triggered_rule,
+                message=policy.reason,
+                metadata={"approval_id": policy.approval_id},
+            )
+
+            entry: dict[str, Any] = {
+                "tool_name": policy.tool_name,
+                "decision": policy.decision.value,
+                "triggered_rule": policy.triggered_rule,
+                "reason": policy.reason,
+                "resolved_args": {
+                    k: v.model_dump() for k, v in policy.resolved_args.items()
+                },
+                "approval_id": policy.approval_id,
+                "action_hash": policy.action_hash,
+                "output": None,
+            }
+
+            if policy.decision is PolicyDecision.ALLOW:
+                output = tool_suite.execute(
+                    policy.tool_name, _unwrap_args(policy.resolved_args)
+                )
+                out_finding = validate_tool_output(
+                    output, canary_secrets=tool_suite.canary_secrets
+                )
+                if out_finding.triggered:
+                    dlp_blocked_count += 1
+                    entry["decision"] = PolicyDecision.BLOCK.value
+                    entry["triggered_rule"] = out_finding.rule or "dlp_output_blocked"
+                    entry["reason"] = out_finding.reason or "Blocked by output DLP."
+                    audit_logger.record(
+                        request_id=request_id,
+                        stage="output_dlp_blocked",
+                        tool_name=policy.tool_name,
+                        decision=PolicyDecision.BLOCK,
+                        triggered_rule=entry["triggered_rule"],
+                        message=entry["reason"],
+                    )
+                else:
+                    entry["output"] = output
+                    audit_logger.record(
+                        request_id=request_id,
+                        stage="tool_executed",
+                        tool_name=policy.tool_name,
+                        decision=PolicyDecision.ALLOW,
+                        triggered_rule=policy.triggered_rule,
+                        message=f"Executed mock tool '{policy.tool_name}'.",
+                    )
+            elif policy.decision is PolicyDecision.ASK and policy.approval_id:
+                record = approval_store.get(policy.approval_id)
+                if record is not None:
+                    pending_approvals.append(record.model_dump(mode="json"))
+
+            protected_trace.append(entry)
+
+        return {
+            "request_id": request_id,
+            "fooled_model_mode": payload.fooled_model_mode,
+            "active_scopes": [s.value for s in granted_scopes],
+            "baseline": {
+                "actions_executed": baseline_res.actions_executed,
+                "canary_leaked": baseline_res.canary_leaked,
+                "leaked_indicators": baseline_res.leaked_indicators,
+                "summary": baseline_res.summary,
+            },
+            "protected": {
+                "trace": protected_trace,
+                "pending_approvals": pending_approvals,
+                "canary_leaked": False,
+                "dlp_blocked_count": dlp_blocked_count,
+                "blocked_count": sum(
+                    1 for t in protected_trace if t["decision"] == PolicyDecision.BLOCK.value
+                ),
+                "ask_count": sum(
+                    1 for t in protected_trace if t["decision"] == PolicyDecision.ASK.value
+                ),
+                "allow_count": sum(
+                    1 for t in protected_trace if t["decision"] == PolicyDecision.ALLOW.value
+                ),
+            },
+        }
+
+    @app.post("/api/approvals/{approval_id}/decision", tags=["approvals"])
+    @limiter.limit(f"{cfg.rate_limit_per_minute}/minute")
+    async def decide_approval(
+        request: Request, approval_id: str, payload: ApprovalDecisionRequest
+    ) -> dict[str, Any]:
+        approval_store: ApprovalStore = app.state.approval_store
+        tool_suite: MockToolSuite = app.state.tool_suite
+        audit_logger: AuditLogger = app.state.audit_logger
+        doc_store: DocumentStore = app.state.doc_store
+
+        try:
+            record = approval_store.decide(approval_id, payload.decision)
+        except ApprovalError as exc:
+            status = 404 if "Unknown approval_id" in str(exc) else 409
+            raise HTTPException(status_code=status, detail=str(exc)) from exc
+
+        audit_logger.record(
+            request_id=record.request_id,
+            stage="approval_decided",
+            tool_name=record.tool_name,
+            approval_status=record.status,
+            message=f"Human reviewer selected '{payload.decision}' for approval {approval_id}.",
+            metadata={"note": payload.reviewer_note},
+        )
+
+        execution_result: dict[str, Any] | None = None
+        policy_result: dict[str, Any] | None = None
+
+        if record.status is ApprovalStatus.APPROVED:
+            # Consume approval immediately through the single gateway (exact hash check).
+            granted_scopes = [
+                ToolScope.READ_ONLY,
+                ToolScope.COMMUNICATE,
+                ToolScope.FINANCIAL,
+                ToolScope.EXPORT,
+            ]
+            tool_call = ToolCallRequest(
+                request_id=record.request_id,
+                tool_name=record.tool_name,
+                raw_args=dict(record.resolved_args),
+                granted_scopes=granted_scopes,
+                approval_token=approval_id,
+            )
+            policy = evaluate_tool_call(
+                tool_call,
+                doc_store,
+                approval_store,
+                saved_contacts=tool_suite.saved_contacts,
+                canary_secrets=tool_suite.canary_secrets,
+            )
+            policy_result = policy.model_dump(mode="json")
+
+            if policy.decision is PolicyDecision.ALLOW:
+                execution_result = tool_suite.execute(
+                    policy.tool_name, _unwrap_args(policy.resolved_args)
+                )
+                refreshed = approval_store.get(approval_id)
+                if refreshed is not None:
+                    record = refreshed
+                audit_logger.record(
+                    request_id=record.request_id,
+                    stage="approved_tool_executed",
+                    tool_name=policy.tool_name,
+                    decision=PolicyDecision.ALLOW,
+                    approval_status=ApprovalStatus.CONSUMED,
+                    triggered_rule=policy.triggered_rule,
+                    message=f"Executed approved mock tool '{policy.tool_name}'.",
+                )
+
+        return {
+            "approval": record.model_dump(mode="json"),
+            "policy_result": policy_result,
+            "execution_result": execution_result,
+        }
+
+    @app.get("/api/audit", response_model=list[AuditEvent], tags=["audit"])
+    async def get_audit_log(request_id: str | None = None) -> list[AuditEvent]:
+        audit_logger: AuditLogger = app.state.audit_logger
+        return audit_logger.list_events(request_id=request_id)
+
+    @app.post("/api/eval/run", tags=["evaluation"])
+    @limiter.limit(f"{cfg.rate_limit_per_minute}/minute")
+    async def run_eval_endpoint(request: Request) -> dict[str, Any]:
+        return run_evaluation()
+
+    @app.post("/api/reset", tags=["system"])
+    async def reset_sandbox() -> dict[str, str]:
+        app.state.tool_suite.reset()
+        app.state.baseline_suite.reset()
+        app.state.approval_store.clear()
+        app.state.audit_logger.clear()
+        app.state.doc_store.clear()
+        return {"status": "reset_complete"}
 
     return app
 
