@@ -4,10 +4,14 @@ from __future__ import annotations
 
 import os
 from dataclasses import dataclass, field
+from pathlib import Path
 
 from dotenv import load_dotenv
 
+_BACKEND_ENV = Path(__file__).resolve().parent.parent / ".env"
 load_dotenv()
+if _BACKEND_ENV.is_file():
+    load_dotenv(_BACKEND_ENV)
 
 
 def _parse_origins(raw: str) -> list[str]:
